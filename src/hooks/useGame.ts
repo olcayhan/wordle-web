@@ -2,31 +2,55 @@ import { useState, useCallback, useEffect } from 'react';
 import { TURKISH_WORDS } from '../data/words';
 import type { LetterState } from '../components/Board';
 
-export const useGame = (solution: string) => {
-  const [guesses, setGuesses] = useState<string[]>(() => {
-    const saved = localStorage.getItem(`wordle-guesses-${solution}`);
-    return saved ? JSON.parse(saved) : [];
-  });
+interface UseGameProps {
+  solution: string;
+  hardMode?: boolean;
+  gameKey?: string;
+}
+
+export const useGame = ({ solution, hardMode = false, gameKey = '' }: UseGameProps) => {
+  const [guesses, setGuesses] = useState<string[]>([]);
   const [currentGuess, setCurrentGuess] = useState('');
-  const [isGameWon, setIsGameWon] = useState(() => {
-    return localStorage.getItem(`wordle-won-${solution}`) === 'true';
-  });
-  const [isGameLost, setIsGameLost] = useState(() => {
-    return localStorage.getItem(`wordle-lost-${solution}`) === 'true';
-  });
+  const [isGameWon, setIsGameWon] = useState(false);
+  const [isGameLost, setIsGameLost] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // gameKey değiştiğinde tüm state'leri sıfırla
   useEffect(() => {
+    setGuesses([]);
+    setCurrentGuess('');
+    setIsGameWon(false);
+    setIsGameLost(false);
+    setToastMessage(null);
+  }, [gameKey]);
+
+  // localStorage'a kaydetme - sadece normal modda
+  useEffect(() => {
+    if (!gameKey) return;
     localStorage.setItem(`wordle-guesses-${solution}`, JSON.stringify(guesses));
+  }, [guesses, solution, gameKey]);
+
+  useEffect(() => {
+    if (!gameKey || !isGameWon) return;
+    localStorage.setItem(`wordle-won-${solution}`, 'true');
+  }, [isGameWon, solution, gameKey]);
+
+  useEffect(() => {
+    if (!gameKey || !isGameLost) return;
+    localStorage.setItem(`wordle-lost-${solution}`, 'true');
+  }, [isGameLost, solution, gameKey]);
+
+  const getRevealedLetters = useCallback(() => {
+    const revealed: { [position: number]: string } = {};
+    guesses.forEach((guess) => {
+      guess.split('').forEach((letter, position) => {
+        if (solution[position] === letter) {
+          revealed[position] = letter;
+        }
+      });
+    });
+    return revealed;
   }, [guesses, solution]);
-
-  useEffect(() => {
-    if (isGameWon) localStorage.setItem(`wordle-won-${solution}`, 'true');
-  }, [isGameWon, solution]);
-
-  useEffect(() => {
-    if (isGameLost) localStorage.setItem(`wordle-lost-${solution}`, 'true');
-  }, [isGameLost, solution]);
 
   const onChar = useCallback(
     (value: string) => {
@@ -45,7 +69,6 @@ export const useGame = (solution: string) => {
     if (isGameWon || isGameLost) return;
     
     if (currentGuess.length !== 5) {
-      // Could show toast "Not enough letters"
       return;
     }
 
@@ -53,8 +76,6 @@ export const useGame = (solution: string) => {
       setToastMessage('Bu kelimeyi zaten denedin');
       setTimeout(() => setToastMessage(null), 1200);
       
-      // Auto-clear the row after wobble completes (600ms) to save user from 5 backspaces.
-      // Only clear if they haven't already started backspacing manually!
       const failedGuess = currentGuess;
       setTimeout(() => {
         setCurrentGuess(prev => prev === failedGuess ? '' : prev);
@@ -69,12 +90,22 @@ export const useGame = (solution: string) => {
       return;
     }
 
+    if (hardMode) {
+      const revealed = getRevealedLetters();
+      for (const position in revealed) {
+        if (currentGuess[parseInt(position)] !== revealed[position]) {
+          setToastMessage(`${revealed[position]} harfini doğru yerde kullanmalısın`);
+          setTimeout(() => setToastMessage(null), 1500);
+          return;
+        }
+      }
+    }
+
     const newGuesses = [...guesses, currentGuess];
     
     setGuesses(newGuesses);
     setCurrentGuess('');
 
-    // De-sync slightly to allow Framer Motion animations to finish before showing end modal
     if (currentGuess === solution) {
       setTimeout(() => setToastMessage('Harika!'), 1500);
       setTimeout(() => {
@@ -89,7 +120,7 @@ export const useGame = (solution: string) => {
       }, 3500);
     }
     
-  }, [currentGuess, guesses, isGameWon, isGameLost, solution]);
+  }, [currentGuess, guesses, isGameWon, isGameLost, solution, hardMode, getRevealedLetters]);
 
   const getKeyStatuses = () => {
     const statuses: { [key: string]: LetterState } = {};
